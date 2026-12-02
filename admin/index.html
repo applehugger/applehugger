@@ -4,21 +4,22 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' blob: data:; connect-src 'self' blob: https://api.github.com; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' blob: data:; connect-src 'self' blob: https://api.github.com https://applehugger-status.applehugger.workers.dev; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
-  <title>Editor · applehugger</title>
+  <title>Admin · applehugger</title>
   <link rel="icon" href="../favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="../assets/style.css?v=9092ff2f">
-  <link rel="stylesheet" href="admin.css?v=b9ce815a">
-  <script src="config.js?v=b9ab7439" defer></script>
-  <script src="admin.js?v=fb233a5e" defer></script>
+  <link rel="stylesheet" href="admin.css?v=15fcb6a4">
+  <script src="config.js?v=d9f15733" defer></script>
+  <script src="dashboard.js?v=6601a087" defer></script>
+  <script src="admin.js?v=9f5b2068" defer></script>
 </head>
 <body class="admin">
   <div class="admin-wrap">
     <header class="admin-top glass">
       <a class="brand" href="../">‹ applehugger</a>
-      <h1>Editor</h1>
+      <h1>Admin</h1>
       <div class="top-right">
         <span id="who" class="who"></span>
         <button id="signout" class="btn-ghost" type="button" hidden>Sign out</button>
@@ -30,13 +31,26 @@
     <p id="status" class="status-bar" role="status" aria-live="polite"></p>
 
     <section id="signin" class="signin glass" hidden>
-      <h2>Sign in to edit</h2>
-      <p>The editor uses your GitHub account, so your GitHub passkey and two-factor sign-in protect it.</p>
+      <h2>Sign in</h2>
+      <p>Admin uses your GitHub account, so your GitHub passkey and two-factor sign-in protect it.</p>
       <button id="signin-btn" class="button" type="button">Sign in with GitHub</button>
       <p id="signin-note" class="field-note"></p>
     </section>
 
     <main id="app" hidden>
+      <nav class="view-tabs" role="tablist" aria-label="Admin area">
+        <button type="button" role="tab" data-view="status" aria-controls="view-status">Server status</button>
+        <button type="button" role="tab" data-view="editor" aria-controls="view-editor">Editor</button>
+      </nav>
+
+      <section id="view-status" class="view" role="tabpanel" aria-label="Server status">
+        <div id="dash-main"></div>
+        <div id="dash-alerts"></div>
+      </section>
+
+      <section id="view-editor" class="view" role="tabpanel" aria-label="Editor" hidden>
+      <p id="editor-loading" class="field-note">Loading the site's drums and cars…</p>
+      <div id="editor-body" hidden>
       <div class="tabs" role="tablist" aria-label="Section">
         <button type="button" role="tab" data-kind="drums">Drums</button>
         <button type="button" role="tab" data-kind="cars">Cars</button>
@@ -54,6 +68,8 @@
 
         <section id="editor" class="editor glass" aria-live="polite"></section>
       </div>
+      </div>
+      </section>
     </main>
   </div>
 

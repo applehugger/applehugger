@@ -9,3 +9,6 @@ window.EDITOR_CONFIG = {
   allowedLogin: 'applehugger',   // the only GitHub account allowed to edit
   authUrl: 'https://applehugger-auth.applehugger.workers.dev', // sign-in helper on Cloudflare
 };
+
+// Home server status relay (Cloudflare). It checks your GitHub sign-in itself before sending anything.
+window.EDITOR_CONFIG.statusUrl = 'https://applehugger-status.applehugger.workers.dev';

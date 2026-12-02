@@ -7,6 +7,7 @@
   - "Publish changes" makes one commit with all edits; GitHub Pages then updates the live site.
 
   Test mode: admin/?dev=1 runs against the local copy with no sign-in, and Publish only lists what it would change.
+  The page opens on Server status (dashboard.js); the editor is on its own tab (admin/?view=editor).
 */
 (() => {
   'use strict';
@@ -33,6 +34,8 @@
 
   // ---------- State ----------
   let token = null;
+  let view = 'status';
+  let editorReady = false;
   let kind = 'drums';
   let selectedId = null;
   const data = {};               // kind -> { specFields, items }
@@ -125,12 +128,39 @@
   function signOut(msg) {
     token = null;
     store.del('ah_token');
+    if (window.AdminDashboard) window.AdminDashboard.stop();
     $('#app').hidden = true;
     $('#publish').hidden = true;
     $('#signout').hidden = true;
     $('#who').textContent = '';
     $('#signin').hidden = false;
     setStatus(msg || 'Signed out.');
+  }
+
+  // ---------- Status / Editor tabs ----------
+  function switchView(v) {
+    view = v === 'editor' ? 'editor' : 'status';
+    document.querySelectorAll('.view-tabs [data-view]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.view === view)));
+    $('#view-status').hidden = view !== 'status';
+    $('#view-editor').hidden = view !== 'editor';
+    $('#publish').hidden = view !== 'editor' || !editorReady;
+    if (view === 'status') setStatus('');
+    const u = new URL(location.href);
+    if (view === 'editor') u.searchParams.set('view', 'editor'); else { u.searchParams.delete('view'); u.searchParams.delete('kind'); }
+    history.replaceState(null, '', u.pathname + u.search);
+  }
+
+  function startDashboard() {
+    if (!window.AdminDashboard) return;
+    window.AdminDashboard.start({
+      url: CFG.statusUrl,
+      getToken: () => token,
+      onSignedOut: (msg) => signOut(msg),
+      mock: DEV,
+      mockAge: Number(params.get('age')) || 0,
+      mockFail: params.get('fail') === '1',
+      mockName: params.get('mock') || '',
+    });
   }
 
   // ---------- Loading ----------
@@ -157,6 +187,7 @@
     });
     $('#publish').addEventListener('click', publish);
     document.querySelectorAll('.tabs [data-kind]').forEach((b) => b.addEventListener('click', () => switchKind(b.dataset.kind)));
+    document.querySelectorAll('.view-tabs [data-view]').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
     $('#add').addEventListener('click', addItem);
     setupItemList();
     setupBlur();
@@ -184,16 +215,28 @@
       } else {
         $('#who').textContent = 'Test mode';
       }
-      await loadAll();
       $('#signin').hidden = true;
       $('#app').hidden = false;
-      $('#publish').hidden = false;
       $('#signout').hidden = DEV;
+      setStatus('');
+      switchView(params.get('view') === 'editor' || params.get('kind') in KINDS ? 'editor' : 'status');
+      startDashboard();
+    } catch (e) {
+      if (e.message !== 'Signed out') setStatus(`Couldn't sign in. ${e.message}`, 'err');
+      return;
+    }
+
+    // The editor's data loads in the background, so server status shows straight away.
+    try {
+      await loadAll();
+      editorReady = true;
+      $('#editor-loading').hidden = true;
+      $('#editor-body').hidden = false;
       switchKind(params.get('kind') in KINDS ? params.get('kind') : 'drums');
       updatePublishButton();
-      setStatus('');
+      switchView(view);
     } catch (e) {
-      if (e.message !== 'Signed out') setStatus(`Couldn't load the site data. ${e.message}`, 'err');
+      if (e.message !== 'Signed out') $('#editor-loading').textContent = `Couldn't load the site data. ${e.message}`;
     }
   }
 
