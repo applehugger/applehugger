@@ -37,6 +37,7 @@
   let timer = null;
   let ticker = null;
   let alertsDrawn = false;
+  let tab = 'achilles';  // which machine's details are showing
   let DIM = false;       // while true, "ok" is drawn as "Was OK" (stale data must never look green)
 
   // ---------- time ----------
@@ -76,8 +77,24 @@
       : '<span class="muted">—</span>';
   const list = (items, cls) =>
     items && items.length ? `<ul class="msg-list ${cls}">${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
-  const block = (title, status, body) =>
-    `<div class="dblock"><h3>${esc(title)} ${status ? pill(status) : ''}</h3>${body}</div>`;
+  const block = (title, status, body, cls = '') =>
+    `<div class="dblock ${cls}"><h3>${esc(title)} ${status ? pill(status) : ''}</h3>${body}</div>`;
+  // "Today 3:00 AM", "Yesterday 1:00 AM", or "Dec 1, 1:00 AM"
+  function shortWhen(iso) {
+    const t = Date.parse(iso);
+    if (!iso || isNaN(t)) return '—';
+    const d = new Date(t), now = new Date();
+    const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    if (d.toDateString() === now.toDateString()) return `Today ${time}`;
+    const y = new Date(now); y.setDate(now.getDate() - 1);
+    if (d.toDateString() === y.toDateString()) return `Yesterday ${time}`;
+    return d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  }
+  const ago = (iso) => { const t = Date.parse(iso); return iso && !isNaN(t) ? `${dur((Date.now() - t) / 1000)} ago` : '—'; };
+  const lower = (s) => s.replace(/^(Today|Yesterday)/, (w) => w.toLowerCase());
+  const titleCase = (s) => String(s || '').toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
+  const NAMES = { achilles: 'ACHILLES', woodlawn: 'Woodlawn', pi: 'Raspberry Pi', other: 'Other' };
+  const WORD = { ok: 'All good', unknown: 'Unknown', warning: 'Needs a look', problem: 'Problem' };
 
   // ---------- source state (staleness by the relay's receive time) ----------
   // The machine's own status. The Pi's document status also rolls in every Uptime Kuma monitor, so its
@@ -154,23 +171,36 @@
   }
 
   // ---------- machine sections ----------
-  function sectionShell(st, title, body, extraClass = '') {
+  function sectionShell(st, title, body) {
     const doc = st.doc;
     const notes = doc && doc.notes && doc.notes.length
       ? `<div class="known"><h3>Known issues</h3>${list(doc.notes, '')}</div>`
       : '';
     const staleCls = st.stale === 'none' ? 'nodata' : st.stale ? 'stale' : '';
     return (
-      `<section class="dcard glass ${extraClass} ${staleCls}" aria-label="${esc(title)}">` +
+      `<section class="dcard glass ${staleCls}" aria-label="${esc(title)}">` +
       `<header class="dcard-head"><h2>${esc(title)}</h2>${pill(st.status, st.stale === 'none' ? 'No data' : st.stale === 'dead' ? 'No data' : '')}` +
       `<span class="dcard-age${st.stale ? ' warn' : ''}">${esc(st.note)}</span></header>` +
       notes +
-      (doc ? body : `<p class="muted empty-note">Nothing has arrived from this machine yet.</p>`) +
+      (doc ? `<div class="det-grid">${body}</div>` : `<p class="muted empty-note">Nothing has arrived from this machine yet.</p>`) +
       `</section>`
     );
   }
 
-  function achillesSection(st, groups, piDim) {
+  // healthchecks.io checks that belong to a machine, shown in its details.
+  function hcBlock(checks, h) {
+    const saved = DIM;
+    DIM = DIM || !!h.dim;
+    const rows = (checks || []).map((c) =>
+      `<li class="mon"><span class="mon-name">${esc(c.name)}</span>${pill(c.status)}` +
+      `<span class="mon-meta">Last ping ${when(c.last_ping)}<br>Next expected ${when(c.next_ping)}</span></li>`).join('');
+    const html = block('healthchecks.io', null,
+      `<p class="muted small">Watches from outside the house. ${esc(h.note)}.</p>` + (rows ? `<ul class="mon-list">${rows}</ul>` : ''));
+    DIM = saved;
+    return html;
+  }
+
+  function achillesSection(st, groups, piDim, hcg, h) {
     const d = st.doc || {};
     const b = d.backup;
     const c = d.cloud_copy;
@@ -206,10 +236,11 @@
       ]));
     }
     body += monitorsBlock('Services (Uptime Kuma)', groups.achilles, piDim);
+    if (hcg.achilles?.length) body += hcBlock(hcg.achilles, h);
     return sectionShell(st, d.host || 'ACHILLES', body);
   }
 
-  function woodlawnSection(st, groups, piDim) {
+  function woodlawnSection(st, groups, piDim, hcg, h) {
     const d = st.doc || {};
     const p = d.pool;
     let body = '';
@@ -236,6 +267,12 @@
         [scan.state === 'in progress' ? 'Scan' : 'Last scan', scanText],
       ]));
     }
+    if (d.snapshots) {
+      body += block('Snapshots', d.snapshots.status || null, kv([
+        ['Count', esc(num(d.snapshots.count))],
+        ['Latest', d.snapshots.latest ? `${esc(d.snapshots.latest)}<div>${when(d.snapshots.latest_time)}</div>` : '<span class="muted">None yet</span>'],
+      ]));
+    }
     if (Array.isArray(d.disks) && d.disks.length) {
       const rows = d.disks.map((k) =>
         `<tr><td data-label="Disk"><strong>${esc(k.dev)}</strong><div class="muted small">${esc(k.model || '')}${k.serial ? `<br>S/N ${esc(k.serial)}` : ''}</div></td>` +
@@ -247,16 +284,11 @@
         `<td data-label="Status">${pill(k.status)}</td></tr>`).join('');
       body += block('Disks', null,
         `<div class="table-scroll"><table class="dtable disk-table"><thead><tr><th>Disk</th><th>ZFS</th><th>Errors <span class="muted">R / W / Ck</span></th><th>SMART</th><th>Temp</th><th>Powered on</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>` +
-        `<p class="muted small">Disk status is set by Woodlawn's reporter; SMART can say PASSED on a dying disk.</p>`);
-    }
-    if (d.snapshots) {
-      body += block('Snapshots', d.snapshots.status || null, kv([
-        ['Count', esc(num(d.snapshots.count))],
-        ['Latest', d.snapshots.latest ? `${esc(d.snapshots.latest)}<div>${when(d.snapshots.latest_time)}</div>` : '<span class="muted">None yet</span>'],
-      ]));
+        `<p class="muted small">Disk status is set by Woodlawn's reporter; SMART can say PASSED on a dying disk.</p>`, 'full');
     }
     body += monitorsBlock('Services (Uptime Kuma)', groups.woodlawn, piDim);
-    return sectionShell(st, d.host || 'Woodlawn', body, 'wide');
+    if (hcg.woodlawn?.length) body += hcBlock(hcg.woodlawn, h);
+    return sectionShell(st, d.host || 'Woodlawn', body);
   }
 
   const UPS_WORDS = {
@@ -265,7 +297,7 @@
     OVER: 'overloaded', TRIM: 'trimming voltage', BOOST: 'boosting voltage', FSD: 'forced shutdown',
   };
 
-  function piSection(st, groups) {
+  function piSection(st, groups, piDim, hcg, h) {
     const d = st.doc || {};
     const p = d.pi;
     const u = d.ups;
@@ -301,86 +333,140 @@
         ['Monitors', `${ms.length} total · ${up} OK${ms.length - up ? ` · <strong>${ms.length - up} not OK</strong>` : ''}`],
       ]) + `<p class="muted small">The monitors themselves are listed under the machine each one watches.</p>`);
     }
+    body += hcBlock(hcg.pi, h);
     return sectionShell(st, d.host ? `Raspberry Pi (${d.host})` : 'Raspberry Pi', body);
   }
 
-  function watchersSection(h) {
-    const saved = DIM;
-    DIM = !!error || !!h.dim;
-    const checks = h.hc.checks || [];
-    const rows = checks.map((c) =>
-      `<li class="mon"><span class="mon-name">${esc(c.name)}</span>${pill(c.status)}` +
-      `<span class="mon-meta">Last ping ${when(c.last_ping)}<br>Next expected ${when(c.next_ping)}</span></li>`).join('');
-    const html =
-      `<section class="dcard glass${DIM ? ' stale' : ''}" aria-label="External watchers">` +
-      `<header class="dcard-head"><h2>External watchers</h2>${pill(h.status)}<span class="dcard-age${h.dim ? ' warn' : ''}">${esc(h.note)}</span></header>` +
-      `<p class="muted small">healthchecks.io watches from outside the house, so it still notices if the Pi itself goes quiet.</p>` +
-      (rows ? `<ul class="mon-list">${rows}</ul>` : '') +
-      `</section>`;
-    DIM = saved;
-    return html;
-  }
-
-  function otherSection(monitors, piDim) {
-    if (!monitors.length) return '';
+  // Unmatched Uptime Kuma monitors and healthchecks.io checks.
+  function otherSection(monitors, checks, piDim, h) {
+    let body = monitorsBlock('Uptime Kuma', monitors, piDim);
+    if (checks.length) body += hcBlock(checks, h);
     return `<section class="dcard glass" aria-label="Other monitors"><header class="dcard-head"><h2>Other monitors</h2></header>` +
-      `<p class="muted small">Uptime Kuma monitors that don't belong to a machine above.</p>${monitorsBlock('Uptime Kuma', monitors, piDim)}</section>`;
+      `<p class="muted small">Monitors that don't belong to one of the three machines.</p><div class="det-grid">${body}</div></section>`;
   }
 
-  // ---------- what needs attention ----------
-  function issues(states, h, groups) {
-    const out = [];
-    const add = (status, text) => { if (norm(status) !== 'ok') out.push([norm(status), text]); };
-    for (const st of states) {
-      const name = st.doc?.host || st.id;
-      if (st.stale) { add(st.status, `${name}: ${st.note.toLowerCase()}`); continue; }
-      const d = st.doc;
-      const before = out.length;
-      if (st.id === 'achilles') {
-        if (d.backup) add(d.backup.status, `Backup: ${d.backup.problems?.[0] || d.backup.warnings?.[0] || LABEL[norm(d.backup.status)]}`);
-        if (d.cloud_copy) add(d.cloud_copy.status, 'Cloud copy needs attention');
-      } else if (st.id === 'woodlawn') {
-        if (d.pool) {
-          const scan = d.pool.last_scan || {};
-          const resilver = scan.state === 'in progress' && /resilver/i.test(scan.type || '');
-          add(d.pool.status, `Pool “${d.pool.name}” is ${d.pool.state}${resilver ? `, rebuilding${typeof scan.progress_pct === 'number' ? ` (${num(scan.progress_pct, 1)}%)` : ''}` : ''}`);
-        }
-        for (const k of d.disks || []) add(k.status, `Disk ${k.dev} (${k.model || 'unknown model'}): ${k.zfs_state || LABEL[norm(k.status)]}`);
-        if (d.snapshots) add(d.snapshots.status, d.snapshots.count ? 'Snapshots: the newest is over 30 h old' : 'Snapshots: none yet');
-      } else if (st.id === 'pi') {
-        if (d.pi) add(d.pi.status, 'Pi health');
-        if (d.ups) add(d.ups.status, `UPS: ${d.ups.on_battery ? 'on battery' : d.ups.low_battery ? 'battery low' : `${LABEL[norm(d.ups.status)].toLowerCase()}${d.notes?.length ? ' (see the Pi’s known issues)' : ''}`}`);
-        if (d.kuma) add(d.kuma.status, `Uptime Kuma itself: ${LABEL[norm(d.kuma.status)].toLowerCase()}`);
+  // ---------- healthchecks.io grouping: a check belongs to the machine whose host name starts it ----------
+  const firstWord = (s) => String(s || '').trim().split(/[\s(]+/)[0].toLowerCase();
+  function hcGroups(states, h) {
+    const out = { other: [] };
+    for (const c of h.hc.checks || []) {
+      const w = firstWord(c.name);
+      const st = w && states.find((s) => (s.doc && firstWord(s.doc.host) === w) || s.id === w);
+      (out[st ? st.id : 'other'] ||= []).push(c);
+    }
+    return out;
+  }
+
+  // ---------- at a glance: one column per machine, one row per check ----------
+  // A row is [label, status, value].
+  function monRow(label, monitors, piFresh) {
+    if (!monitors || !monitors.length) return null;
+    if (!piFresh) return [label, 'unknown', 'Monitor data is old'];
+    const live = monitors.filter((m) => norm(m.status) !== 'unknown');
+    if (!live.length) return [label, 'unknown', 'Monitors paused'];
+    const bad = live.filter((m) => norm(m.status) !== 'ok');
+    if (!bad.length) return [label, 'ok', `${live.length} of ${live.length} checks up`];
+    const first = `${bad[0].name} ${norm(bad[0].status) === 'problem' ? 'down' : 'not OK'}`;
+    return [label, worst(bad.map((m) => m.status)), bad.length > 1 ? `${first} +${bad.length - 1} more` : first];
+  }
+  function hcRow(label, checks, h) {
+    if (!checks || !checks.length) return [label, 'unknown', h.hc.error === 'not_configured' ? 'Not set up' : 'No information'];
+    const s = worst(checks.map((c) => c.status));
+    const latest = checks.map((c) => c.last_ping).filter(Boolean).sort().pop();
+    return [label, h.dim && s === 'ok' ? 'unknown' : s, latest ? `Pinged ${ago(latest)}` : 'No pings yet'];
+  }
+  // Outside checks that are failing also colour their machine's header.
+  const hcFold = (checks, h) => (h.dim ? [] : (checks || []).map((c) => norm(c.status)).filter((s) => RANK[s] >= RANK.warning));
+
+  function glanceRows(st, groups, hcg, h, piFresh) {
+    const d = st.doc;
+    if (!d) return [['Data', 'problem', 'Nothing received yet']];
+    const rows = [];
+    if (st.id === 'achilles') {
+      rows.push(monRow('Online', groups.achilles, piFresh));
+      const b = d.backup;
+      if (b) {
+        const started = Date.parse(b.running?.started);
+        let v;
+        if (b.running) v = isNaN(started) ? 'Running' : `Running ${dur((Date.now() - started) / 1000)}`;
+        else if (norm(b.status) === 'ok') v = shortWhen(b.last_success);
+        else v = b.last_success ? `Last good ${ago(b.last_success)}` : 'No success yet';
+        rows.push(['Backup', b.status, v]);
       }
-      if (out.length === before) add(st.own, `${name}: ${LABEL[st.own].toLowerCase()}`);
+      const c = d.cloud_copy;
+      if (c) rows.push(['Cloud copy', c.status, c.last_run_ok === false ? 'Last run failed' : shortWhen(c.last_success)]);
+      const a = d.alert_check;
+      const checks = hcg.achilles || [];
+      if (a || checks.length) {
+        const ran = Date.parse(a?.last_run);
+        const status = checks.length ? hcRow('', checks, h)[1] : !isNaN(ran) && Date.now() - ran < 26 * 3600e3 ? 'ok' : 'warning';
+        rows.push(['Daily check', status, isNaN(ran) ? 'No run yet' : `Ran ${lower(shortWhen(a.last_run))}`]);
+      }
+    } else if (st.id === 'woodlawn') {
+      rows.push(monRow('Online', groups.woodlawn, piFresh));
+      const p = d.pool;
+      if (p) {
+        const scan = p.last_scan || {};
+        const v = scan.state === 'in progress'
+          ? `${titleCase(/resilver/i.test(scan.type || '') ? 'rebuilding' : scan.type || 'scan')}${typeof scan.progress_pct === 'number' ? ` ${num(scan.progress_pct)}%` : ''}`
+          : `${titleCase(p.state) || '—'}${typeof p.cap_pct === 'number' ? ` · ${num(p.cap_pct)}% full` : ''}`;
+        rows.push(['Pool', p.status, v]);
+      }
+      if (Array.isArray(d.disks) && d.disks.length) {
+        const ok = d.disks.filter((k) => norm(k.status) === 'ok').length;
+        rows.push(['Disks', worst(d.disks.map((k) => k.status)), `${ok} of ${d.disks.length} healthy`]);
+      }
+      if (d.snapshots) rows.push(['Snapshots', d.snapshots.status || 'ok', d.snapshots.count ? shortWhen(d.snapshots.latest_time) : 'None yet']);
+      if (hcg.woodlawn?.length) rows.push(hcRow('Outside check', hcg.woodlawn, h));
+    } else if (st.id === 'pi') {
+      const k = d.kuma;
+      if (k) {
+        const live = (k.monitors || []).filter((m) => norm(m.status) !== 'unknown');
+        const up = live.filter((m) => norm(m.status) === 'ok').length;
+        rows.push(['Monitoring', k.status, norm(k.status) === 'ok' ? `${up} of ${live.length} monitors up` : 'Uptime Kuma not answering']);
+      }
+      const u = d.ups;
+      if (u) {
+        const charge = typeof u.charge_pct === 'number' ? ` · ${num(u.charge_pct)}%` : '';
+        const v = u.on_battery ? `On battery${charge}` : u.low_battery ? 'Battery low' : norm(u.status) === 'ok' ? `Wall power${charge}` : 'Wall power · see details';
+        rows.push(['UPS', u.status, v]);
+      }
+      const p = d.pi;
+      if (p) rows.push(['Pi health', p.status, `${typeof p.cpu_temp_c === 'number' ? `${num(p.cpu_temp_c)} °C` : '—'} · disk ${num(p.root_disk_used_pct)}%`]);
+      rows.push(hcRow('Heartbeat', hcg.pi, h));
     }
-    const piStale = states.find((s) => s.id === 'pi')?.stale;
-    if (!piStale) for (const ms of Object.values(groups)) for (const m of ms) {
-      if (norm(m.status) !== 'unknown') add(m.status, `${m.name} is ${norm(m.status) === 'problem' ? 'down' : LABEL[norm(m.status)].toLowerCase()}`);
-    }
-    for (const c of h.hc.checks || []) add(c.status, `healthchecks.io “${c.name}”: ${LABEL[norm(c.status)].toLowerCase()}`);
-    if (h.status !== 'ok' && !(h.hc.checks || []).length) add(h.status, `External watchers: ${h.note.toLowerCase()}`);
-    return out.sort((a, b) => RANK[b[0]] - RANK[a[0]]);
+    return rows.filter(Boolean);
   }
 
-  function banner(overall, found) {
-    const updated = fetchedAt ? `Updated <span data-ago="${fetchedAt}">${esc(dur((Date.now() - fetchedAt) / 1000))} ago</span>` : 'Not updated yet';
-    let headline;
-    if (error) headline = `Connection lost. ${error}`;
-    else if (overall === 'ok') headline = 'Everything looks good. The servers are behaving themselves (for now).';
-    else headline = `${found.length} thing${found.length === 1 ? '' : 's'} need${found.length === 1 ? 's' : ''} attention.`;
-    const saved = DIM;
-    DIM = !!error;
-    const big = pill(overall, error ? 'Connection lost' : overall === 'ok' ? 'All OK' : LABEL[overall]);
-    DIM = saved;
-    return (
-      `<div class="dash-banner glass st-${error ? 'lost' : overall}" role="status">` +
-      `<div class="banner-top"><span class="big">${big}</span><p class="headline">${esc(headline)}</p></div>` +
-      `<p class="banner-sub">${updated} · refreshes every 30 s${error && fetchedAt ? '. Everything below is from then and may be out of date.' : ''}` +
-      ` <button type="button" class="btn-ghost small" data-refresh>Refresh now</button></p>` +
-      (found.length ? `<ul class="issues">${found.slice(0, 8).map(([s, t]) => `<li>${pill(s)} ${esc(t)}</li>`).join('')}</ul>` : '') +
-      `</div>`
-    );
+  function rowHtml([label, status, value]) {
+    let s = norm(status);
+    if (DIM && s === 'ok') s = 'unknown';
+    return `<li class="st-${s}"><span class="ico-sm" role="img" aria-label="${LABEL[s]}">${ICON[s]}</span>` +
+      `<span class="lbl">${esc(label)}</span><span class="val">${esc(value)}</span></li>`;
+  }
+
+  function column(id, status, word, rows, foot) {
+    return `<section class="gb-col glass st-${status}" aria-label="${esc(NAMES[id])}">` +
+      `<header class="gb-head"><span class="ico" aria-hidden="true">${ICON[status]}</span><h2>${esc(NAMES[id])}</h2><span class="w">${esc(word)}</span></header>` +
+      `<ul class="gb-rows">${rows.map(rowHtml).join('')}</ul>` +
+      `<div class="gb-foot">${foot} · <button type="button" class="linkish" data-goto="${id}">Details ↓</button></div></section>`;
+  }
+
+  // The column header: the machine's status, plus failing outside checks; stale data is never green.
+  function headOf(st, extra) {
+    let s = worst([st.status, ...extra]);
+    let word = WORD[s];
+    if (st.stale === 'none') word = 'No data yet';
+    else if (st.stale === 'dead') word = 'No data';
+    else if (st.stale === 'old') word = 'Data is old';
+    if (DIM && s === 'ok') { s = 'unknown'; word = 'Was OK'; }
+    return [s, word];
+  }
+
+  function lostBanner() {
+    return `<div class="dash-banner glass st-lost" role="status"><div class="banner-top"><span class="big">${pill('problem', 'Connection lost')}</span>` +
+      `<p class="headline">${esc(error)}</p></div><p class="banner-sub">Showing what arrived ${fetchedAt ? `<span data-ago="${fetchedAt}">${esc(dur((Date.now() - fetchedAt) / 1000))} ago</span>` : 'earlier'}; it may be out of date. ` +
+      `Trying again every 30 s. <button type="button" class="btn-ghost small" data-refresh>Try now</button></p></div>`;
   }
 
   // ---------- alerts (static, from the relay) ----------
@@ -415,24 +501,80 @@
     const piFresh = !piState.stale;
     const states = SOURCE_ORDER.map((id) => (id === 'pi' ? piState : sourceState(id, groups[id], piFresh)));
     const h = hcState();
+    const hcg = hcGroups(states, h);
     const piDim = isDim(piState);
-    const overall = worst([...states.map((s) => s.status), h.status, ...(piFresh ? counted(groups.other) : [])]);
 
-    const sections = [];
+    // At a glance
+    const cols = [];
+    const heads = {};
     for (const st of states) {
       DIM = isDim(st);
-      if (st.id === 'achilles') sections.push(achillesSection(st, groups, piDim));
-      if (st.id === 'woodlawn') sections.push(woodlawnSection(st, groups, piDim));
-      if (st.id === 'pi') sections.push(piSection(st, groups));
+      const rows = glanceRows(st, groups, hcg, h, piFresh);
+      const [s, word] = headOf(st, hcFold(hcg[st.id], h));
+      heads[st.id] = s;
+      cols.push(column(st.id, s, word, rows, esc(st.note)));
     }
     DIM = false;
-    sections.push(watchersSection(h));
-    sections.push(otherSection(groups.other || [], piDim));
+    const otherMon = groups.other || [];
+    const otherHc = hcg.other || [];
+    const hasOther = otherMon.length + otherHc.length > 0;
+    if (hasOther) {
+      DIM = !!error;
+      const rows = [...otherMon.map((m) => [m.name, piFresh ? m.status : 'unknown', norm(m.status) === 'problem' ? 'Down' : LABEL[norm(m.status)]]),
+        ...otherHc.map((c) => [c.name, h.dim && norm(c.status) === 'ok' ? 'unknown' : c.status, c.last_ping ? `Pinged ${ago(c.last_ping)}` : 'No pings yet'])];
+      const s = worst([...counted(piFresh ? otherMon : []), ...otherHc.map((c) => c.status)]);
+      heads.other = DIM && s === 'ok' ? 'unknown' : s;
+      cols.push(column('other', heads.other, DIM && s === 'ok' ? 'Was OK' : WORD[s], rows, 'Not tied to a machine'));
+      DIM = false;
+    }
+    const updated = error
+      ? lostBanner()
+      : `<p class="dash-updated">Updated <span data-ago="${fetchedAt}">${esc(dur((Date.now() - fetchedAt) / 1000))} ago</span> · refreshes every 30 s ` +
+        `<button type="button" class="btn-ghost small" data-refresh>Refresh now</button></p>`;
 
-    main.innerHTML = banner(overall, issues(states, h, groups)) + `<div class="dash-grid${error ? ' lost' : ''}">${sections.join('')}</div>`;
+    // Details: one tab per machine
+    const ids = [...SOURCE_ORDER, ...(hasOther ? ['other'] : [])];
+    if (!ids.includes(tab)) tab = ids[0];
+    const panels = [];
+    for (const st of states) {
+      DIM = isDim(st);
+      const html = st.id === 'achilles' ? achillesSection(st, groups, piDim, hcg, h)
+        : st.id === 'woodlawn' ? woodlawnSection(st, groups, piDim, hcg, h)
+        : piSection(st, groups, piDim, hcg, h);
+      panels.push([st.id, html]);
+    }
+    DIM = false;
+    if (hasOther) panels.push(['other', otherSection(otherMon, otherHc, piDim, h)]);
+    const tabs =
+      `<h2 class="sec-title" id="dash-details">Details</h2>` +
+      `<div class="view-tabs det-tabs" role="tablist" aria-label="Details for">` +
+      ids.map((id) => `<button type="button" role="tab" id="dtab-${id}" aria-controls="dpanel-${id}" data-tab="${id}" aria-selected="${id === tab}">` +
+        `<span class="tab-dot st-${heads[id] || 'unknown'}" aria-hidden="true"></span>${esc(NAMES[id])}</button>`).join('') +
+      `</div>` +
+      panels.map(([id, html]) => `<div class="det-panel${error ? ' lost-data' : ''}" role="tabpanel" id="dpanel-${id}" aria-labelledby="dtab-${id}"${id === tab ? '' : ' hidden'}>${html}</div>`).join('');
+
+    main.innerHTML = updated + `<div class="gb${error ? ' lost' : ''}${hasOther ? ' four' : ''}">${cols.join('')}</div>` + tabs;
+    revealTab();
     drawAlerts();
   }
 
+  // On narrow screens the tab bar scrolls sideways; keep the selected tab in view.
+  function revealTab() {
+    const b = root?.querySelector('[data-tab][aria-selected="true"]');
+    const bar = b?.parentElement;
+    if (!bar || bar.scrollWidth <= bar.clientWidth) return;
+    const dx = b.getBoundingClientRect().left - bar.getBoundingClientRect().left;
+    if (dx < 0 || dx + b.offsetWidth > bar.clientWidth) bar.scrollLeft += dx - 8;
+  }
+
+  function showTab(id, scroll) {
+    tab = id;
+    if (!root) return;
+    root.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === id)));
+    root.querySelectorAll('.det-panel').forEach((p) => { p.hidden = p.id !== `dpanel-${id}`; });
+    revealTab();
+    if (scroll) root.querySelector('#dash-details')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
   function tick() {
     if (!root) return;
     root.querySelectorAll('[data-ago]').forEach((el) => {
@@ -497,7 +639,13 @@
     ticker = setInterval(tick, 1000);
   }
 
-  function onClick(e) { if (e.target.closest('[data-refresh]')) refresh(); }
+  function onClick(e) {
+    if (e.target.closest('[data-refresh]')) return refresh();
+    const t = e.target.closest('[data-tab]');
+    if (t) return showTab(t.dataset.tab, false);
+    const g = e.target.closest('[data-goto]');
+    if (g) showTab(g.dataset.goto, true);
+  }
 
   function stop() {
     clearInterval(timer);
