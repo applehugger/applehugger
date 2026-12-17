@@ -7,7 +7,8 @@
   - "Publish changes" makes one commit with all edits; GitHub Pages then updates the live site.
 
   Test mode: admin/?dev=1 runs against the local copy with no sign-in, and Publish only lists what it would change.
-  The page opens on Server status (dashboard.js); the editor is on its own tab (admin/?view=editor).
+  The page opens on Server status (dashboard.js); the Event log (events.js, admin/?view=events) and the
+  editor (admin/?view=editor) are on their own tabs.
 */
 (() => {
   'use strict';
@@ -129,6 +130,7 @@
     token = null;
     store.del('ah_token');
     if (window.AdminDashboard) window.AdminDashboard.stop();
+    if (window.AdminEvents) window.AdminEvents.stop();
     $('#app').hidden = true;
     $('#publish').hidden = true;
     $('#signout').hidden = true;
@@ -138,15 +140,19 @@
   }
 
   // ---------- Status / Editor tabs ----------
+  const VIEWS = ['status', 'events', 'editor'];
   function switchView(v) {
-    view = v === 'editor' ? 'editor' : 'status';
+    view = VIEWS.includes(v) ? v : 'status';
     document.querySelectorAll('.view-tabs [data-view]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.view === view)));
     $('#view-status').hidden = view !== 'status';
+    $('#view-events').hidden = view !== 'events';
     $('#view-editor').hidden = view !== 'editor';
     $('#publish').hidden = view !== 'editor' || !editorReady;
-    if (view === 'status') setStatus('');
+    if (view !== 'editor') setStatus('');
+    if (window.AdminEvents) { if (view === 'events') window.AdminEvents.show(); else window.AdminEvents.hide(); }
     const u = new URL(location.href);
-    if (view === 'editor') u.searchParams.set('view', 'editor'); else { u.searchParams.delete('view'); u.searchParams.delete('kind'); }
+    if (view !== 'status') u.searchParams.set('view', view); else u.searchParams.delete('view');
+    if (view !== 'editor') u.searchParams.delete('kind');
     history.replaceState(null, '', u.pathname + u.search);
   }
 
@@ -160,6 +166,16 @@
       mockAge: Number(params.get('age')) || 0,
       mockFail: params.get('fail') === '1',
       mockName: params.get('mock') || '',
+    });
+  }
+
+  function startEvents() {
+    if (!window.AdminEvents) return;
+    window.AdminEvents.start({
+      url: CFG.statusUrl,
+      getToken: () => token,
+      onSignedOut: (msg) => signOut(msg),
+      mock: DEV,
     });
   }
 
@@ -219,7 +235,8 @@
       $('#app').hidden = false;
       $('#signout').hidden = DEV;
       setStatus('');
-      switchView(params.get('view') === 'editor' || params.get('kind') in KINDS ? 'editor' : 'status');
+      startEvents();
+      switchView(params.get('kind') in KINDS ? 'editor' : params.get('view'));
       startDashboard();
     } catch (e) {
       if (e.message !== 'Signed out') setStatus(`Couldn't sign in. ${e.message}`, 'err');

@@ -98,7 +98,7 @@
   const lower = (s) => s.replace(/^(Today|Yesterday)/, (w) => w.toLowerCase());
   const titleCase = (s) => String(s || '').toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
   const NAMES = { achilles: 'Achilles', woodlawn: 'Woodlawn', pi: 'Raspberry Pi', other: 'Other' };
-  const WORD = { ok: 'All good', unknown: 'Unknown', warning: 'Needs a look', problem: 'Problem' };
+  const WORD = { ok: 'Healthy', unknown: 'Unknown', warning: 'Needs a look', problem: 'Problem' };
 
   // ---------- source state (staleness by the relay's receive time) ----------
   // The machine's own status. The Pi's document status also rolls in every Uptime Kuma monitor, so its

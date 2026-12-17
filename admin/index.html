@@ -10,10 +10,11 @@
   <link rel="icon" href="../favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="../assets/style.css?v=9092ff2f">
-  <link rel="stylesheet" href="admin.css?v=3d06f1f0">
+  <link rel="stylesheet" href="admin.css?v=c2a124c0">
   <script src="config.js?v=d9f15733" defer></script>
-  <script src="dashboard.js?v=a48ca86b" defer></script>
-  <script src="admin.js?v=9f5b2068" defer></script>
+  <script src="dashboard.js?v=57dc976b" defer></script>
+  <script src="events.js?v=e4f8d37e" defer></script>
+  <script src="admin.js?v=eaa4cab2" defer></script>
 </head>
 <body class="admin">
   <div class="admin-wrap">
@@ -40,12 +41,17 @@
     <main id="app" hidden>
       <nav class="view-tabs" role="tablist" aria-label="Admin area">
         <button type="button" role="tab" data-view="status" aria-controls="view-status">Server status</button>
+        <button type="button" role="tab" data-view="events" aria-controls="view-events">Event log</button>
         <button type="button" role="tab" data-view="editor" aria-controls="view-editor">Editor</button>
       </nav>
 
       <section id="view-status" class="view" role="tabpanel" aria-label="Server status">
         <div id="dash-main"></div>
         <div id="dash-alerts"></div>
+      </section>
+
+      <section id="view-events" class="view" role="tabpanel" aria-label="Event log" hidden>
+        <div id="events-main"></div>
       </section>
 
       <section id="view-editor" class="view" role="tabpanel" aria-label="Editor" hidden>
