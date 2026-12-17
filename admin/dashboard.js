@@ -21,8 +21,12 @@
   const SOURCE_ORDER = ['achilles', 'woodlawn', 'pi'];
   const REFRESH_MS = 30000;
 
+  // Windows sends its computer name in capitals; show it in the case used everywhere else. Display only:
+  // matching checks to machines (hcGroups, kumaGroups) still reads the names exactly as they arrive.
+  const DISPLAY_NAMES = { ACHILLES: 'Achilles' };
+  const tidyNames = (s) => s.replace(/\b[A-Z][A-Z0-9-]+\b/g, (w) => DISPLAY_NAMES[w] || w);
   const esc = (s) =>
-    String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    tidyNames(String(s ?? '')).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const norm = (s) => (s in RANK ? s : 'unknown');
   const worst = (list) => list.map(norm).reduce((a, b) => (RANK[b] > RANK[a] ? b : a), 'ok');
   const num = (v, digits = 0) => (typeof v === 'number' && isFinite(v) ? v.toLocaleString(undefined, { maximumFractionDigits: digits }) : '—');
@@ -93,7 +97,7 @@
   const ago = (iso) => { const t = Date.parse(iso); return iso && !isNaN(t) ? `${dur((Date.now() - t) / 1000)} ago` : '—'; };
   const lower = (s) => s.replace(/^(Today|Yesterday)/, (w) => w.toLowerCase());
   const titleCase = (s) => String(s || '').toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
-  const NAMES = { achilles: 'ACHILLES', woodlawn: 'Woodlawn', pi: 'Raspberry Pi', other: 'Other' };
+  const NAMES = { achilles: 'Achilles', woodlawn: 'Woodlawn', pi: 'Raspberry Pi', other: 'Other' };
   const WORD = { ok: 'All good', unknown: 'Unknown', warning: 'Needs a look', problem: 'Problem' };
 
   // ---------- source state (staleness by the relay's receive time) ----------
@@ -237,7 +241,7 @@
     }
     body += monitorsBlock('Services (Uptime Kuma)', groups.achilles, piDim);
     if (hcg.achilles?.length) body += hcBlock(hcg.achilles, h);
-    return sectionShell(st, d.host || 'ACHILLES', body);
+    return sectionShell(st, d.host || 'Achilles', body);
   }
 
   function woodlawnSection(st, groups, piDim, hcg, h) {
